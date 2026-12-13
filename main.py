@@ -124,7 +124,7 @@ async def webhook(request: Request, background_tasks: BackgroundTasks):
         raise HTTPException(status_code=400, detail=str(e))
 
 
-@app.post "/prospection/trigger")
+@app.post("/prospection/trigger")
 async def trigger_prospection(background_tasks: BackgroundTasks):
     """Manually trigger a prospection cycle."""
     if not agent:
@@ -134,7 +134,7 @@ async def trigger_prospection(background_tasks: BackgroundTasks):
     return {"status": "triggered"}
 
 
-@app.post "/animation/trigger")
+@app.post("/animation/trigger")
 async def trigger_animation(background_tasks: BackgroundTasks):
     """Manually trigger community animation."""
     if not agent:
