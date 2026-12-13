@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     
     # LLM Providers
     OPENROUTER_API_KEY: Optional[str] = None
-    NEMOTRON_MODEL: str = "nvidia/nemotron-3-ultra"
+    NEMOTRON_MODEL: str = "nvidia/nemotron-3-ultra-550b-a55b"
     GEMINI_API_KEY: Optional[str] = None
     GEMINI_MODEL: str = "gemini-3.5-flash"
     

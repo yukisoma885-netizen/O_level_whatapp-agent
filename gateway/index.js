@@ -137,15 +137,16 @@ async function handleIncomingMessage(msg) {
 
         const messageData = {
             id: msg.key.id,
-            from_number: phoneNumber,
-            from_jid: sender,
-            to_jid: from,
+            from: phoneNumber,
+            to: msg.key.remoteJid.replace('@c.us', '').replace('@g.us', ''),
             body: body,
-            timestamp: msg.messageTimestamp * 1000,
-            is_group: isGroup,
-            group_id: isGroup ? from : null,
-            is_from_me: false,
-            message_type: Object.keys(msg.message)[0]
+            timestamp: msg.messageTimestamp,  // Unix seconds
+            type: Object.keys(msg.message)[0],
+            groupId: isGroup ? from : null,
+            groupName: isGroup ? (msg.pushName || '') : null,
+            pushname: msg.pushName || '',
+            fromMe: false,
+            participant: isGroup ? sender : null
         };
 
         // Forward to Python agent webhook
@@ -157,7 +158,9 @@ async function handleIncomingMessage(msg) {
 
 async function forwardToAgent(messageData) {
     try {
-        await axios.post(AGENT_WEBHOOK_URL, messageData, {
+        // Wrap in format expected by Python connector _parse_webhook_message
+        const payload = { message: messageData };
+        await axios.post(AGENT_WEBHOOK_URL, payload, {
             timeout: 10000,
             headers: { 'Content-Type': 'application/json' }
         });
@@ -195,10 +198,11 @@ async function getGroupParticipants(groupId) {
     try {
         const metadata = await sock.groupMetadata(groupId);
         return metadata.participants.map(p => ({
-            phone_number: p.id.split('@')[0].replace(/[^0-9]/g, ''),
+            id: p.id,
             name: p.notify || p.name || '',
-            is_admin: p.admin === 'admin',
-            is_super_admin: p.admin === 'superadmin'
+            pushname: p.notify || p.name || '',
+            isAdmin: p.admin === 'admin',
+            isSuperAdmin: p.admin === 'superadmin'
         }));
     } catch (error) {
         logger.error({ error, groupId }, 'Failed to get group participants');
@@ -214,6 +218,7 @@ async function getGroupInfo(groupId) {
         return {
             id: metadata.id,
             name: metadata.subject,
+            subject: metadata.subject,
             description: metadata.desc,
             participants_count: metadata.participants.length
         };

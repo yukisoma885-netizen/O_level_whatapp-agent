@@ -8,7 +8,8 @@ RUN apk add --no-cache \
     python3 \
     make \
     g++ \
-    libstdc++
+    libstdc++ \
+    curl
 
 # Copy package files
 COPY package*.json ./
