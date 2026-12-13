@@ -102,7 +102,7 @@ class RalphAgent:
         logger.info(f"Received message from {message.from_number}: {message.body[:50]}")
         
         # Store incoming message in conversation memory
-        self.memory.add_conversation_message(
+        self.memory.add_message(
             phone_number=message.from_number,
             direction="in",
             message=message.body,
@@ -261,7 +261,7 @@ class RalphAgent:
         """Send a message and log it to conversation memory."""
         success = await self.whatsapp.send_message(to, message)
         if success:
-            self.memory.add_conversation_message(
+            self.memory.add_message(
                 phone_number=to,
                 direction="out",
                 message=message,

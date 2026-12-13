@@ -37,7 +37,7 @@ class LLMClient:
         # OpenRouter (NVIDIA Nemotron) config
         self.openrouter_api_key = os.getenv("OPENROUTER_API_KEY")
         self.openrouter_base_url = "https://openrouter.ai/api/v1"
-        self.nemotron_model = os.getenv("NEMOTRON_MODEL", "nvidia/nemotron-3-ultra")
+        self.nemotron_model = os.getenv("NEMOTRON_MODEL", "nvidia/nemotron-3-ultra-550b-a55b")
         
         # Gemini config
         self.gemini_api_key = os.getenv("GEMINI_API_KEY")
