@@ -41,7 +41,7 @@ class LLMClient:
         
         # Gemini config
         self.gemini_api_key = os.getenv("GEMINI_API_KEY")
-        self.gemini_model = os.getenv("GEMINI_MODEL", "gemini-1.5-flash")
+        self.gemini_model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
         
         # Initialize Gemini if key available
         if self.gemini_api_key:

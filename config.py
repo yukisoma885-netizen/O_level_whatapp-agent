@@ -32,7 +32,7 @@ class Settings(BaseSettings):
     OPENROUTER_API_KEY: Optional[str] = None
     NEMOTRON_MODEL: str = "nvidia/nemotron-3-ultra"
     GEMINI_API_KEY: Optional[str] = None
-    GEMINI_MODEL: str = "gemini-1.5-flash"
+    GEMINI_MODEL: str = "gemini-3.5-flash"
     
     # Community
     COMMUNITY_GROUP_ID: str = ""

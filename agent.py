@@ -24,6 +24,7 @@ from prompts import (
     ADMIN_KEYWORDS
 )
 from database import get_database, SheetsDatabase
+from memory import get_memory, ConversationMemory
 from llm_client import get_llm_client, LLMClient
 from whatsapp_connector import get_whatsapp_connector, WhatsAppConnector, WhatsAppMessage, GroupParticipant
 
@@ -46,6 +47,7 @@ class RalphAgent:
     def __init__(self):
         self.config = get_config()
         self.db: SheetsDatabase = get_database()
+        self.memory: ConversationMemory = get_memory()
         self.llm: LLMClient = get_llm_client()
         self.whatsapp: WhatsAppConnector = get_whatsapp_connector()
         
@@ -98,6 +100,17 @@ class RalphAgent:
             return
         
         logger.info(f"Received message from {message.from_number}: {message.body[:50]}")
+        
+        # Store incoming message in conversation memory
+        self.memory.add_conversation_message(
+            phone_number=message.from_number,
+            direction="in",
+            message=message.body,
+            message_type=message.message_type,
+            group_id=message.group_id or "",
+            group_name="",  # Could be enhanced with group name lookup
+            status="delivered"
+        )
         
         if message.is_group:
             await self.handle_group_message(message)
@@ -157,7 +170,7 @@ class RalphAgent:
         if is_negative and not is_positive:
             # Declined
             self.db.mark_declined(phone)
-            await self.whatsapp.send_message(phone, "Compris, bon courage pour la suite ! 👍")
+            await self._send_and_log(phone, "Compris, bon courage pour la suite ! 👍")
             return
         
         if is_positive or len(body) > 3:  # Any meaningful reply
@@ -166,7 +179,7 @@ class RalphAgent:
             
             # Send step 2 with invite link
             step2_msg = PROSPECTION_STEP2_TEMPLATE.format(invite_link=self.invite_link)
-            await self.whatsapp.send_message(phone, step2_msg)
+            await self._send_and_log(phone, step2_msg)
             
             # Update status to link_sent
             self.db.mark_link_sent(phone)
@@ -182,14 +195,14 @@ class RalphAgent:
         
         # Check if asking about pamphlets
         if any(trigger in body for trigger in PAMPHLET_TRIGGERS):
-            await self.whatsapp.send_message(phone, PAMPHLET_RESPONSE)
+            await self._send_and_log(phone, PAMPHLET_RESPONSE)
             return
         
         # Check if joined confirmation
         joined_keywords = ["rejoint", "rejoins", "dans le groupe", "dans le group", "merci", "ok", "c'est bon"]
         if any(kw in body for kw in joined_keywords):
             self.db.mark_joined(phone)
-            await self.whatsapp.send_message(phone, "Super ! Bienvenue dans la communauté 🎓💪")
+            await self._send_and_log(phone, "Super ! Bienvenue dans la communauté 🎓💪")
             return
         
         # General fallback
@@ -208,7 +221,7 @@ class RalphAgent:
         
         # Check for pamphlet triggers
         if any(trigger in body for trigger in PAMPHLET_TRIGGERS):
-            await self.whatsapp.send_message(message.group_id, PAMPHLET_RESPONSE)
+            await self._send_and_log(message.group_id, PAMPHLET_RESPONSE, group_id=message.group_id)
             return
         
         # Check for revision/help requests
@@ -229,13 +242,13 @@ class RalphAgent:
         
         # Check for pamphlet interest
         if any(trigger in body for trigger in PAMPHLET_TRIGGERS):
-            await self.whatsapp.send_message(phone, PAMPHLET_RESPONSE)
+            await self._send_and_log(phone, PAMPHLET_RESPONSE)
             return
         
         # Check for community link request
         link_keywords = ["groupe", "group", "communauté", "communaute", "lien", "link", "invitation", "rejoindre"]
         if any(kw in body for kw in link_keywords):
-            await self.whatsapp.send_message(
+            await self._send_and_log(
                 phone,
                 f"Voici le lien du groupe d'entraide GCE : {self.invite_link}\nBienvenue ! 🎓"
             )
@@ -244,10 +257,25 @@ class RalphAgent:
         # Use LLM for general conversation
         await self.llm_chat_private(message)
     
+    async def _send_and_log(self, to: str, message: str, group_id: str = "", group_name: str = "") -> bool:
+        """Send a message and log it to conversation memory."""
+        success = await self.whatsapp.send_message(to, message)
+        if success:
+            self.memory.add_conversation_message(
+                phone_number=to,
+                direction="out",
+                message=message,
+                message_type="text",
+                group_id=group_id,
+                group_name=group_name,
+                status="sent"
+            )
+        return success
+    
     async def send_fallback_reply(self, message: WhatsAppMessage):
         """Send a polite fallback reply."""
         reply = random.choice(FALLBACK_RESPONSES)
-        await self.whatsapp.send_message(message.from_number, reply)
+        await self._send_and_log(message.from_number, reply)
     
     async def llm_assist_in_group(self, message: WhatsAppMessage):
         """Use LLM to assist in group."""

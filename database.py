@@ -1,6 +1,7 @@
 """
 Google Sheets database module for Ralph's anti-duplicate memory.
 Uses gspread with service account authentication.
+Includes Prospection tracking and Conversation history tabs.
 """
 
 import os
@@ -18,8 +19,8 @@ SCOPES = [
     "https://www.googleapis.com/auth/drive.readonly"
 ]
 
-# Sheet column headers
-HEADERS = [
+# Prospection tab headers
+PROSPECTION_HEADERS = [
     "phone_number",
     "name",
     "group_name",
@@ -33,7 +34,21 @@ HEADERS = [
     "notes"
 ]
 
-# Valid statuses
+# Conversations tab headers
+CONVERSATION_HEADERS = [
+    "id",
+    "phone_number",
+    "direction",
+    "message",
+    "message_type",
+    "timestamp",
+    "group_id",
+    "group_name",
+    "status",
+    "metadata"
+]
+
+# Valid statuses for prospection
 VALID_STATUSES = [
     "ignored_admin",
     "contacted_step1",
@@ -43,18 +58,23 @@ VALID_STATUSES = [
     "joined"
 ]
 
+# Valid statuses for conversations
+CONVERSATION_STATUSES = ["sent", "delivered", "read", "failed"]
+
+
 class SheetsDatabase:
-    """Manages the Google Sheets database for prospection tracking."""
+    """Manages the Google Sheets database for prospection tracking and conversation history."""
     
     def __init__(self, credentials_path: str, spreadsheet_name: str = "Ralph_GCE_Prospection_DB"):
         self.credentials_path = credentials_path
         self.spreadsheet_name = spreadsheet_name
         self._client = None
-        self._sheet = None
+        self._prospection_sheet = None
+        self._conversations_sheet = None
         self._initialize()
     
     def _initialize(self):
-        """Initialize Google Sheets client and open/create spreadsheet."""
+        """Initialize Google Sheets client and open/create spreadsheet with both tabs."""
         try:
             creds = Credentials.from_service_account_file(
                 self.credentials_path, scopes=SCOPES
@@ -69,40 +89,69 @@ class SheetsDatabase:
                 spreadsheet = self._client.create(self.spreadsheet_name)
                 logger.info(f"Created new spreadsheet: {self.spreadsheet_name}")
             
-            # Get first worksheet or create it
+            # Get or create Prospection worksheet (first tab)
             try:
-                self._sheet = spreadsheet.sheet1
-            except Exception:
-                self._sheet = spreadsheet.add_worksheet(title="Prospection", rows=10000, cols=len(HEADERS))
+                self._prospection_sheet = spreadsheet.worksheet("Prospection")
+            except gspread.WorksheetNotFound:
+                self._prospection_sheet = spreadsheet.add_worksheet(
+                    title="Prospection", 
+                    rows=10000, 
+                    cols=len(PROSPECTION_HEADERS)
+                )
+                logger.info("Created Prospection worksheet")
             
-            # Ensure headers exist
-            self._ensure_headers()
+            # Get or create Conversations worksheet (second tab)
+            try:
+                self._conversations_sheet = spreadsheet.worksheet("Conversations")
+            except gspread.WorksheetNotFound:
+                self._conversations_sheet = spreadsheet.add_worksheet(
+                    title="Conversations", 
+                    rows=50000, 
+                    cols=len(CONVERSATION_HEADERS)
+                )
+                logger.info("Created Conversations worksheet")
+            
+            # Ensure headers exist for both tabs
+            self._ensure_prospection_headers()
+            self._ensure_conversation_headers()
             
         except Exception as e:
             logger.error(f"Failed to initialize Google Sheets: {e}")
             raise
     
-    def _ensure_headers(self):
-        """Ensure the first row has correct headers."""
+    def _ensure_prospection_headers(self):
+        """Ensure the Prospection tab has correct headers."""
         try:
-            first_row = self._sheet.row_values(1)
-            if not first_row or first_row != HEADERS:
-                self._sheet.update('A1', [HEADERS])
-                logger.info("Initialized sheet headers")
+            first_row = self._prospection_sheet.row_values(1)
+            if not first_row or first_row != PROSPECTION_HEADERS:
+                self._prospection_sheet.update('A1', [PROSPECTION_HEADERS])
+                logger.info("Initialized Prospection sheet headers")
         except Exception as e:
-            logger.error(f"Failed to ensure headers: {e}")
+            logger.error(f"Failed to ensure Prospection headers: {e}")
     
-    def _get_all_records(self) -> List[Dict]:
-        """Get all records from the sheet."""
+    def _ensure_conversation_headers(self):
+        """Ensure the Conversations tab has correct headers."""
         try:
-            return self._sheet.get_all_records()
+            first_row = self._conversations_sheet.row_values(1)
+            if not first_row or first_row != CONVERSATION_HEADERS:
+                self._conversations_sheet.update('A1', [CONVERSATION_HEADERS])
+                logger.info("Initialized Conversations sheet headers")
         except Exception as e:
-            logger.error(f"Failed to get records: {e}")
+            logger.error(f"Failed to ensure Conversations headers: {e}")
+    
+    # ==================== PROSPECTION METHODS ====================
+    
+    def _get_prospection_records(self) -> List[Dict]:
+        """Get all records from the Prospection sheet."""
+        try:
+            return self._prospection_sheet.get_all_records()
+        except Exception as e:
+            logger.error(f"Failed to get prospection records: {e}")
             return []
     
     def contact_exists(self, phone_number: str) -> bool:
         """Check if a contact already exists in the database."""
-        records = self._get_all_records()
+        records = self._get_prospection_records()
         for record in records:
             if record.get("phone_number") == phone_number:
                 return True
@@ -110,7 +159,7 @@ class SheetsDatabase:
     
     def get_contact(self, phone_number: str) -> Optional[Dict]:
         """Get a contact's full record by phone number."""
-        records = self._get_all_records()
+        records = self._get_prospection_records()
         for record in records:
             if record.get("phone_number") == phone_number:
                 return record
@@ -159,7 +208,7 @@ class SheetsDatabase:
         ]
         
         try:
-            self._sheet.append_row(row)
+            self._prospection_sheet.append_row(row)
             logger.info(f"Added contact: {phone_number} with status {status}")
             return True
         except Exception as e:
@@ -175,7 +224,7 @@ class SheetsDatabase:
         notes: Optional[str] = None
     ) -> bool:
         """Update an existing contact's record."""
-        records = self._get_all_records()
+        records = self._get_prospection_records()
         row_index = None
         
         for i, record in enumerate(records):
@@ -212,7 +261,7 @@ class SheetsDatabase:
             updates.append({"range": f"K{row_index}", "values": [[notes]]})
         
         try:
-            self._sheet.batch_update(updates)
+            self._prospection_sheet.batch_update(updates)
             logger.info(f"Updated contact: {phone_number}")
             return True
         except Exception as e:
@@ -257,7 +306,7 @@ class SheetsDatabase:
         if date is None:
             date = datetime.now().date().isoformat()
         
-        records = self._get_all_records()
+        records = self._get_prospection_records()
         count = 0
         for record in records:
             first_contact = record.get("first_contact_date", "")
@@ -265,9 +314,9 @@ class SheetsDatabase:
                 count += 1
         return count
     
-    def get_stats(self) -> Dict:
-        """Get database statistics."""
-        records = self._get_all_records()
+    def get_prospection_stats(self) -> Dict:
+        """Get prospection database statistics."""
+        records = self._get_prospection_records()
         stats = {status: 0 for status in VALID_STATUSES}
         stats["total"] = len(records)
         
@@ -277,6 +326,159 @@ class SheetsDatabase:
                 stats[status] += 1
         
         return stats
+    
+    # ==================== CONVERSATION METHODS ====================
+    
+    def add_conversation_message(
+        self,
+        phone_number: str,
+        direction: str,
+        message: str,
+        message_type: str = "text",
+        group_id: str = "",
+        group_name: str = "",
+        status: str = "sent",
+        metadata: Optional[Dict] = None
+    ) -> bool:
+        """Add a message to conversation history."""
+        if direction not in ("in", "out"):
+            logger.error(f"Invalid direction: {direction}")
+            return False
+        
+        if status not in CONVERSATION_STATUSES:
+            logger.error(f"Invalid status: {status}")
+            return False
+        
+        # Generate unique ID
+        conv_id = f"{phone_number}_{datetime.now().timestamp()}"
+        
+        import json
+        row = [
+            conv_id,
+            phone_number,
+            direction,
+            message,
+            message_type,
+            datetime.now().isoformat(),
+            group_id,
+            group_name,
+            status,
+            json.dumps(metadata) if metadata else ""
+        ]
+        
+        try:
+            self._conversations_sheet.append_row(row)
+            return True
+        except Exception as e:
+            logger.error(f"Failed to add message to conversation history: {e}")
+            return False
+    
+    def get_conversation_history(
+        self,
+        phone_number: str,
+        limit: int = 20,
+        group_id: Optional[str] = None
+    ) -> List[Dict]:
+        """Get recent conversation history for a contact."""
+        try:
+            records = self._conversations_sheet.get_all_records()
+            
+            # Filter by phone number and optionally group
+            filtered = []
+            for record in records:
+                if record.get("phone_number") == phone_number:
+                    if group_id is None or record.get("group_id") == group_id:
+                        filtered.append(record)
+            
+            # Sort by timestamp (newest first) and limit
+            filtered.sort(key=lambda x: x.get("timestamp", ""), reverse=True)
+            return filtered[:limit]
+            
+        except Exception as e:
+            logger.error(f"Failed to get conversation history: {e}")
+            return []
+    
+    def get_conversation_context(
+        self,
+        phone_number: str,
+        max_messages: int = 10,
+        group_id: Optional[str] = None
+    ) -> List[Dict[str, str]]:
+        """Get formatted conversation context for LLM (role/content format)."""
+        history = self.get_conversation_history(phone_number, max_messages * 2, group_id)
+        
+        # Reverse to get chronological order
+        history.reverse()
+        
+        context = []
+        for record in history[-max_messages:]:
+            role = "user" if record.get("direction") == "in" else "assistant"
+            content = record.get("message", "")
+            if content:
+                context.append({"role": role, "content": content})
+        
+        return context
+    
+    def update_conversation_status(self, conv_id: str, status: str) -> bool:
+        """Update message delivery status."""
+        if status not in CONVERSATION_STATUSES:
+            return False
+        
+        try:
+            records = self._conversations_sheet.get_all_records()
+            for i, record in enumerate(records):
+                if record.get("id") == conv_id:
+                    row_index = i + 2
+                    self._conversations_sheet.update(f"I{row_index}", [[status]])
+                    return True
+            return False
+        except Exception as e:
+            logger.error(f"Failed to update conversation status: {e}")
+            return False
+    
+    def get_conversation_stats(self) -> Dict:
+        """Get conversation memory statistics."""
+        try:
+            records = self._conversations_sheet.get_all_records()
+            stats = {
+                "total_messages": len(records),
+                "incoming": 0,
+                "outgoing": 0,
+                "unique_contacts": set(),
+                "groups": set()
+            }
+            
+            for record in records:
+                if record.get("direction") == "in":
+                    stats["incoming"] += 1
+                else:
+                    stats["outgoing"] += 1
+                
+                phone = record.get("phone_number")
+                if phone:
+                    stats["unique_contacts"].add(phone)
+                
+                group = record.get("group_id")
+                if group:
+                    stats["groups"].add(group)
+            
+            stats["unique_contacts"] = len(stats["unique_contacts"])
+            stats["groups"] = len(stats["groups"])
+            
+            return stats
+        except Exception as e:
+            logger.error(f"Failed to get conversation stats: {e}")
+            return {}
+    
+    def get_stats(self) -> Dict:
+        """Get combined database statistics."""
+        prospection_stats = self.get_prospection_stats()
+        conversation_stats = self.get_conversation_stats()
+        
+        return {
+            "prospection": prospection_stats,
+            "conversations": conversation_stats
+        }
 
 
 # Singleton instance
