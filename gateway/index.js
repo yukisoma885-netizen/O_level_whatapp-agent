@@ -18,7 +18,7 @@ app.use(express.json());
 
 const PORT = process.env.GATEWAY_PORT || 3000;
 const SESSION_NAME = process.env.WHATSAPP_SESSION_NAME || 'ralph_gce';
-const AGENT_WEBHOOK_URL = process.env.AGENT_WEBHOOK_URL || 'http://localhost:8000/webhook';
+const AGENT_WEBHOOK_URL = process.env.AGENT_WEBHOOK_URL || 'http://ralph-gce-agent:8000/webhook';
 const API_KEY = process.env.WHATSAPP_GATEWAY_API_KEY || '';
 
 const logger = pino({ level: 'info' }, pino.destination(1));
@@ -234,8 +234,32 @@ app.get('/health', (req, res) => {
     });
 });
 
-app.post('/send', authMiddleware, async (req, res) => {
-    const { to, message } = req.body;
+// Session status endpoint (matches Python connector expectation)
+app.get('/session/status', authMiddleware, (req, res) => {
+    res.json({
+        connected: isConnected,
+        me: isConnected ? { id: myNumber + '@c.us' } : null
+    });
+});
+
+// Start session endpoint
+app.post('/session/start', authMiddleware, async (req, res) => {
+    if (!isConnected) {
+        // Trigger reconnection which will generate QR
+        connectToWhatsApp();
+    }
+    res.json({ status: 'started', qr: null });
+});
+
+// Get QR code endpoint
+app.get('/session/qr', authMiddleware, (req, res) => {
+    // QR is printed to console, could be enhanced to store and return
+    res.json({ message: 'Check console for QR code' });
+});
+
+// Send message endpoint (matches Python connector expectation)
+app.post('/messages/send', authMiddleware, async (req, res) => {
+    const { to, message, type } = req.body;
     
     if (!to || !message) {
         return res.status(400).json({ error: 'Missing "to" or "message"' });
@@ -259,21 +283,39 @@ app.post('/send', authMiddleware, async (req, res) => {
     }
 });
 
+// Get groups list
+app.get('/groups', authMiddleware, async (req, res) => {
+    if (!isConnected || !sock) {
+        return res.json({ groups: [] });
+    }
+    try {
+        const groups = [];
+        for (const [id, metadata] of sock.groups) {
+            groups.push({
+                id: id,
+                name: metadata.subject,
+                participants_count: metadata.participants.length
+            });
+        }
+        res.json({ groups });
+    } catch (error) {
+        logger.error({ error }, 'Failed to get groups');
+        res.json({ groups: [] });
+    }
+});
+
+// Get group participants
 app.get('/groups/:groupId/participants', authMiddleware, async (req, res) => {
     const { groupId } = req.params;
     const participants = await getGroupParticipants(groupId);
     res.json({ participants });
 });
 
-app.get('/groups/:groupId/info', authMiddleware, async (req, res) => {
+// Get group info
+app.get('/groups/:groupId', authMiddleware, async (req, res) => {
     const { groupId } = req.params;
     const info = await getGroupInfo(groupId);
     res.json(info || {});
-});
-
-app.get('/qr', authMiddleware, (req, res) => {
-    // This would need to store the latest QR - simplified for now
-    res.json({ message: 'Check console for QR code' });
 });
 
 app.post('/logout', authMiddleware, async (req, res) => {

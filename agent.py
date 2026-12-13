@@ -280,11 +280,15 @@ class RalphAgent:
     async def llm_assist_in_group(self, message: WhatsAppMessage):
         """Use LLM to assist in group."""
         try:
+            # Get conversation history for context
+            history = self.memory.get_conversation_context(message.from_number, max_messages=6)
+            
             response = await self.llm.generate(
                 system_prompt=SYSTEM_PROMPT + "\n\nTu es dans un groupe d'entraide GCE. Réponds brièvement (1-2 phrases) pour aider l'élève.",
                 user_message=message.body,
                 temperature=0.7,
-                max_tokens=200
+                max_tokens=200,
+                conversation_history=history
             )
             if response.success:
                 await self.whatsapp.send_message(message.group_id, response.content)
@@ -294,11 +298,15 @@ class RalphAgent:
     async def llm_chat_private(self, message: WhatsAppMessage):
         """Use LLM for private chat."""
         try:
+            # Get conversation history for context
+            history = self.memory.get_conversation_context(message.from_number, max_messages=10)
+            
             response = await self.llm.generate(
                 system_prompt=SYSTEM_PROMPT,
                 user_message=message.body,
                 temperature=0.7,
-                max_tokens=300
+                max_tokens=300,
+                conversation_history=history
             )
             if response.success:
                 await self.whatsapp.send_message(message.from_number, response.content)

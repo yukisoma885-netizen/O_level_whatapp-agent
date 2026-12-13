@@ -23,16 +23,41 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+    depends_on:
+      gateway:
+        condition: service_healthy
 
-  # Optional: Redis for future scaling (session storage, rate limiting)
-  # redis:
-  #   image: redis:7-alpine
-  #   container_name: ralph-redis
-  #   restart: unless-stopped
-  #   ports:
-  #     - "6379:6379"
-  #   volumes:
-  #     - redis_data:/data
+  gateway:
+    build: ./gateway
+    container_name: ralph-gateway
+    restart: unless-stopped
+    env_file:
+      - ./gateway/.env
+    volumes:
+      - ./gateway/auth_info:/app/auth_info
+    ports:
+      - "3000:3000"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+# Optional: Redis for future scaling (session storage, rate limiting)
+# redis:
+#   image: redis:7-alpine
+#   container_name: ralph-redis
+#   restart: unless-stopped
+#   ports:
+#     - "6379:6379"
+#   volumes:
+#     - redis_data:/data
 
 # volumes:
 #   redis_data:
