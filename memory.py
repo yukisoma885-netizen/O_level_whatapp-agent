@@ -239,7 +239,13 @@ def get_memory() -> ConversationMemory:
     """Get or create the conversation memory singleton."""
     global _memory_instance
     if _memory_instance is None:
-        credentials_path = os.getenv("GOOGLE_SHEETS_CREDENTIALS_PATH", "credentials.json")
-        spreadsheet_name = os.getenv("GOOGLE_SHEETS_SPREADSHEET_NAME", "Ralph_GCE_Prospection_DB")
-        _memory_instance = ConversationMemory(credentials_path, spreadsheet_name)
+        from config import get_config
+        config = get_config()
+        _memory_instance = ConversationMemory(
+            credentials_path=config.GOOGLE_SHEETS_CREDENTIALS_PATH,
+            credentials_json=config.GOOGLE_SHEETS_CREDENTIALS_JSON,
+            spreadsheet_name=config.GOOGLE_SHEETS_SPREADSHEET_NAME,
+            conversations_tab=config.GOOGLE_SHEETS_CONVERSATIONS_TAB,
+            timezone=config.TIMEZONE
+        )
     return _memory_instance
