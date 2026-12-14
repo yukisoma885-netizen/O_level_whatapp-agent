@@ -5,11 +5,18 @@ Includes Prospection tracking and Conversation history tabs.
 """
 
 import os
+import json
 import gspread
 from google.oauth2.service_account import Credentials
 from datetime import datetime
 from typing import Optional, Dict, List
 import logging
+
+try:
+    import zoneinfo
+    ZONEINFO_AVAILABLE = True
+except ImportError:
+    ZONEINFO_AVAILABLE = False
 
 logger = logging.getLogger(__name__)
 
@@ -18,6 +25,9 @@ SCOPES = [
     "https://www.googleapis.com/auth/spreadsheets",
     "https://www.googleapis.com/auth/drive.readonly"
 ]
+
+# Default timezone
+DEFAULT_TIMEZONE = "Africa/Douala"
 
 # Prospection tab headers
 PROSPECTION_HEADERS = [
@@ -48,6 +58,10 @@ CONVERSATION_HEADERS = [
     "metadata"
 ]
 
+# Default tab names
+DEFAULT_PROSPECTION_TAB = "Prospection"
+DEFAULT_CONVERSATIONS_TAB = "Conversations"
+
 # Valid statuses for prospection
 VALID_STATUSES = [
     "ignored_admin",
@@ -65,20 +79,62 @@ CONVERSATION_STATUSES = ["sent", "delivered", "read", "failed"]
 class SheetsDatabase:
     """Manages the Google Sheets database for prospection tracking and conversation history."""
     
-    def __init__(self, credentials_path: str, spreadsheet_name: str = "Ralph_GCE_Prospection_DB"):
+    def __init__(
+        self,
+        credentials_path: str = "credentials.json",
+        credentials_json: Optional[str] = None,
+        spreadsheet_name: str = "Ralph_GCE_Prospection_DB",
+        prospection_tab: str = DEFAULT_PROSPECTION_TAB,
+        conversations_tab: str = DEFAULT_CONVERSATIONS_TAB,
+        timezone: str = DEFAULT_TIMEZONE
+    ):
         self.credentials_path = credentials_path
+        self.credentials_json = credentials_json
         self.spreadsheet_name = spreadsheet_name
+        self.prospection_tab = prospection_tab
+        self.conversations_tab = conversations_tab
+        self.timezone = timezone
         self._client = None
         self._prospection_sheet = None
         self._conversations_sheet = None
+        self._initialized = False
         self._initialize()
+    
+    def _get_timezone(self):
+        """Get timezone object for the configured timezone."""
+        if ZONEINFO_AVAILABLE:
+            try:
+                return zoneinfo.ZoneInfo(self.timezone)
+            except Exception:
+                pass
+        # Fallback to UTC if zoneinfo not available or timezone invalid
+        if ZONEINFO_AVAILABLE:
+            return zoneinfo.ZoneInfo("UTC")
+        return None
+    
+    def _now_local(self) -> datetime:
+        """Get current datetime in the configured timezone."""
+        tz = self._get_timezone()
+        if tz:
+            return datetime.now(tz)
+        return datetime.utcnow()
     
     def _initialize(self):
         """Initialize Google Sheets client and open/create spreadsheet with both tabs."""
         try:
-            creds = Credentials.from_service_account_file(
-                self.credentials_path, scopes=SCOPES
-            )
+            # Load credentials from JSON string or file
+            if self.credentials_json:
+                try:
+                    creds_info = json.loads(self.credentials_json)
+                    creds = Credentials.from_service_account_info(creds_info, scopes=SCOPES)
+                except json.JSONDecodeError as e:
+                    logger.error(f"Invalid GOOGLE_SHEETS_CREDENTIALS_JSON: {e}")
+                    raise
+            else:
+                creds = Credentials.from_service_account_file(
+                    self.credentials_path, scopes=SCOPES
+                )
+            
             self._client = gspread.authorize(creds)
             
             # Try to open existing spreadsheet
@@ -89,38 +145,47 @@ class SheetsDatabase:
                 spreadsheet = self._client.create(self.spreadsheet_name)
                 logger.info(f"Created new spreadsheet: {self.spreadsheet_name}")
             
-            # Get or create Prospection worksheet (first tab)
+            # Get or create Prospection worksheet
             try:
-                self._prospection_sheet = spreadsheet.worksheet("Prospection")
+                self._prospection_sheet = spreadsheet.worksheet(self.prospection_tab)
             except gspread.WorksheetNotFound:
                 self._prospection_sheet = spreadsheet.add_worksheet(
-                    title="Prospection", 
+                    title=self.prospection_tab, 
                     rows=10000, 
                     cols=len(PROSPECTION_HEADERS)
                 )
-                logger.info("Created Prospection worksheet")
+                logger.info(f"Created {self.prospection_tab} worksheet")
             
-            # Get or create Conversations worksheet (second tab)
+            # Get or create Conversations worksheet
             try:
-                self._conversations_sheet = spreadsheet.worksheet("Conversations")
+                self._conversations_sheet = spreadsheet.worksheet(self.conversations_tab)
             except gspread.WorksheetNotFound:
                 self._conversations_sheet = spreadsheet.add_worksheet(
-                    title="Conversations", 
+                    title=self.conversations_tab, 
                     rows=50000, 
                     cols=len(CONVERSATION_HEADERS)
                 )
-                logger.info("Created Conversations worksheet")
+                logger.info(f"Created {self.conversations_tab} worksheet")
             
             # Ensure headers exist for both tabs
             self._ensure_prospection_headers()
             self._ensure_conversation_headers()
             
+            self._initialized = True
+            
         except Exception as e:
             logger.error(f"Failed to initialize Google Sheets: {e}")
-            raise
+            # Don't raise - allow graceful degradation
+            self._initialized = False
+    
+    def is_initialized(self) -> bool:
+        """Check if database was successfully initialized."""
+        return self._initialized
     
     def _ensure_prospection_headers(self):
         """Ensure the Prospection tab has correct headers."""
+        if not self._initialized or not self._prospection_sheet:
+            return
         try:
             first_row = self._prospection_sheet.row_values(1)
             if not first_row or first_row != PROSPECTION_HEADERS:
@@ -131,6 +196,8 @@ class SheetsDatabase:
     
     def _ensure_conversation_headers(self):
         """Ensure the Conversations tab has correct headers."""
+        if not self._initialized or not self._conversations_sheet:
+            return
         try:
             first_row = self._conversations_sheet.row_values(1)
             if not first_row or first_row != CONVERSATION_HEADERS:
@@ -184,6 +251,10 @@ class SheetsDatabase:
         notes: str = ""
     ) -> bool:
         """Add a new contact to the database."""
+        if not self._initialized:
+            logger.error("Database not initialized")
+            return False
+        
         if self.contact_exists(phone_number):
             logger.warning(f"Contact {phone_number} already exists")
             return False
@@ -192,7 +263,7 @@ class SheetsDatabase:
             logger.error(f"Invalid status: {status}")
             return False
         
-        now = datetime.now().isoformat()
+        now = self._now_local().isoformat()
         row = [
             phone_number,
             name,
@@ -224,6 +295,10 @@ class SheetsDatabase:
         notes: Optional[str] = None
     ) -> bool:
         """Update an existing contact's record."""
+        if not self._initialized:
+            logger.error("Database not initialized")
+            return False
+        
         records = self._get_prospection_records()
         row_index = None
         
@@ -237,7 +312,7 @@ class SheetsDatabase:
             return False
         
         updates = []
-        now = datetime.now().isoformat()
+        now = self._now_local().isoformat()
         
         if status is not None:
             if status not in VALID_STATUSES:
@@ -302,9 +377,12 @@ class SheetsDatabase:
         )
     
     def get_daily_contact_count(self, date: Optional[str] = None) -> int:
-        """Get count of first contacts made on a specific date."""
+        """Get count of first contacts made on a specific date (in local timezone)."""
+        if not self._initialized:
+            return 0
+        
         if date is None:
-            date = datetime.now().date().isoformat()
+            date = self._now_local().date().isoformat()
         
         records = self._get_prospection_records()
         count = 0
@@ -341,6 +419,10 @@ class SheetsDatabase:
         metadata: Optional[Dict] = None
     ) -> bool:
         """Add a message to conversation history."""
+        if not self._initialized:
+            logger.error("Database not initialized")
+            return False
+        
         if direction not in ("in", "out"):
             logger.error(f"Invalid direction: {direction}")
             return False
@@ -350,16 +432,15 @@ class SheetsDatabase:
             return False
         
         # Generate unique ID
-        conv_id = f"{phone_number}_{datetime.now().timestamp()}"
+        conv_id = f"{phone_number}_{self._now_local().timestamp()}"
         
-        import json
         row = [
             conv_id,
             phone_number,
             direction,
             message,
             message_type,
-            datetime.now().isoformat(),
+            self._now_local().isoformat(),
             group_id,
             group_name,
             status,
@@ -488,7 +569,14 @@ def get_database() -> SheetsDatabase:
     """Get or create the database singleton."""
     global _db_instance
     if _db_instance is None:
-        credentials_path = os.getenv("GOOGLE_SHEETS_CREDENTIALS_PATH", "credentials.json")
-        spreadsheet_name = os.getenv("GOOGLE_SHEETS_SPREADSHEET_NAME", "Ralph_GCE_Prospection_DB")
-        _db_instance = SheetsDatabase(credentials_path, spreadsheet_name)
+        from config import get_config
+        config = get_config()
+        _db_instance = SheetsDatabase(
+            credentials_path=config.GOOGLE_SHEETS_CREDENTIALS_PATH,
+            credentials_json=config.GOOGLE_SHEETS_CREDENTIALS_JSON,
+            spreadsheet_name=config.GOOGLE_SHEETS_SPREADSHEET_NAME,
+            prospection_tab=config.GOOGLE_SHEETS_PROSPECTION_TAB,
+            conversations_tab=config.GOOGLE_SHEETS_CONVERSATIONS_TAB,
+            timezone=config.TIMEZONE
+        )
     return _db_instance

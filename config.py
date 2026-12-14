@@ -26,7 +26,10 @@ class Settings(BaseSettings):
     
     # Google Sheets
     GOOGLE_SHEETS_CREDENTIALS_PATH: str = "credentials.json"
+    GOOGLE_SHEETS_CREDENTIALS_JSON: Optional[str] = None
     GOOGLE_SHEETS_SPREADSHEET_NAME: str = "Ralph_GCE_Prospection_DB"
+    GOOGLE_SHEETS_PROSPECTION_TAB: str = "Prospection"
+    GOOGLE_SHEETS_CONVERSATIONS_TAB: str = "Conversations"
     
     # LLM Providers
     OPENROUTER_API_KEY: Optional[str] = None
@@ -45,6 +48,13 @@ class Settings(BaseSettings):
     
     # Animation
     ANIMATION_INTERVAL_MINUTES: int = 120
+    
+    # Timezone and active hours
+    TIMEZONE: str = "Africa/Douala"
+    ACTIVE_HOURS: str = "16:00-23:59,04:00-06:00"
+    
+    # Security
+    JOB_SECRET_TOKEN: Optional[str] = None
     
     class Config:
         env_file = ".env"
